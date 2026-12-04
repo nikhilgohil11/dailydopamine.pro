@@ -350,8 +350,8 @@ const DOM = {
     authResetSuccess: document.getElementById('auth-reset-success')
 };
 
-// Supabase client (null when not configured)
-let supabaseClient = null;
+// Neon Auth + Data API client (null when not configured)
+let authClient = null;
 
 /** True while user opened a password-reset link (session exists but we show “set password”, not “signed in”). */
 let authRecoveryMode = false;
@@ -406,22 +406,60 @@ function broadcastPasswordRecoveryUrlToOtherTabs() {
 
 setupAuthRecoveryCrossTab();
 
-function initSupabase() {
-    const url = typeof window.SUPABASE_URL === 'string' && window.SUPABASE_URL.length > 0 ? window.SUPABASE_URL : null;
-    const key = typeof window.SUPABASE_ANON_KEY === 'string' && window.SUPABASE_ANON_KEY.length > 0 ? window.SUPABASE_ANON_KEY : null;
-    if (url && key && typeof supabase !== 'undefined') {
-        // Implicit flow: reset links work when opened from email on another device/browser.
-        // PKCE requires the same browser/session that called resetPasswordForEmail (code verifier in storage).
-        supabaseClient = supabase.createClient(url, key, {
-            auth: {
-                flowType: 'implicit',
-                detectSessionInUrl: true,
-                persistSession: true
-            }
-        });
-        return true;
+async function initAuthClient() {
+    try {
+        if (window.neonClient) {
+            authClient = window.neonClient;
+            return true;
+        }
+        if (window.neonClientReady) {
+            authClient = await window.neonClientReady;
+            return !!authClient;
+        }
+        if (typeof window.createNeonClientFromConfig === 'function') {
+            authClient = window.createNeonClientFromConfig();
+            return !!authClient;
+        }
+    } catch (err) {
+        console.warn('Neon auth init failed:', err);
     }
+    authClient = null;
     return false;
+}
+
+function getPasswordResetTokenFromUrl() {
+    try {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('token') || params.get('token_hash') || null;
+    } catch (_) {
+        return null;
+    }
+}
+
+async function requestNeonPasswordReset(email, redirectTo) {
+    const resetClient = window.neonPasswordResetClient;
+    if (resetClient && typeof resetClient.requestPasswordReset === 'function') {
+        const { error } = await resetClient.requestPasswordReset({ email, redirectTo });
+        if (error) throw error;
+        return;
+    }
+    if (authClient?.auth?.resetPasswordForEmail) {
+        const { error } = await authClient.auth.resetPasswordForEmail(email, { redirectTo });
+        if (error) throw error;
+        return;
+    }
+    throw new Error('Password reset is not available');
+}
+
+async function completeNeonPasswordReset(newPassword) {
+    const token = getPasswordResetTokenFromUrl();
+    const resetClient = window.neonPasswordResetClient;
+    if (token && resetClient && typeof resetClient.resetPassword === 'function') {
+        const { error } = await resetClient.resetPassword({ newPassword, token });
+        if (error) throw error;
+        return;
+    }
+    throw new Error('Reset link is missing or expired. Request a new password reset email.');
 }
 
 function showAuthError(el, msg) {
@@ -496,6 +534,7 @@ function switchAuthTab(tabName) {
 
 function hasPasswordRecoveryHash() {
     try {
+        if (getPasswordResetTokenFromUrl()) return true;
         const raw = (window.location.hash || '').replace(/^#/, '');
         if (!raw) return false;
         const params = new URLSearchParams(raw);
@@ -512,7 +551,7 @@ function updateAuthButtonUI(user) {
     const txtMobile = DOM.authButtonTextMobile;
     const iconDesktop = btn?.querySelector('.auth-btn-icon');
     const iconMobile = btnMobile?.querySelector('.auth-btn-icon-mobile');
-    const show = !!supabaseClient;
+    const show = !!authClient;
     if (btn) btn.style.display = show ? '' : 'none';
     if (btnMobile) btnMobile.style.display = show ? '' : 'none';
     const showSignedIn = user && !authRecoveryMode;
@@ -535,12 +574,12 @@ function updateAuthButtonUI(user) {
 }
 
 function initAuth() {
-    if (!initSupabase()) {
+    if (!initAuthClient()) {
         updateAuthButtonUI(null);
         return;
     }
 
-    // Supabase may redirect with ?error= / ?error_description= when the link is invalid or expired
+    // Auth may redirect with ?error= / ?error_description= when the link is invalid or expired
     try {
         const params = new URLSearchParams(window.location.search);
         const err = params.get('error_description') || params.get('error');
@@ -562,7 +601,7 @@ function initAuth() {
         loadDataForAnonymous();
     }
 
-    supabaseClient.auth.onAuthStateChange((event, session) => {
+    authClient.auth.onAuthStateChange((event, session) => {
         updateAuthButtonUI(session?.user ?? null);
         if (event === 'PASSWORD_RECOVERY') {
             broadcastPasswordRecoveryUrlToOtherTabs();
@@ -578,9 +617,9 @@ function initAuth() {
     });
 
     // getSession runs before getUser so the client can parse the hash; authRecoveryMode is set synchronously from the hash above
-    supabaseClient.auth.getSession().then(({ data: { session } }) => {
+    authClient.auth.getSession().then(({ data: { session } }) => {
         if (session?.user) updateAuthButtonUI(session.user);
-        return supabaseClient.auth.getUser();
+        return authClient.auth.getUser();
     }).then(({ data }) => {
         updateAuthButtonUI(data?.user ?? null);
         // Signed-in data load runs only from onAuthStateChange (SIGNED_IN / INITIAL_SESSION), not here — avoids a second onSignedIn after the first finishes.
@@ -588,9 +627,9 @@ function initAuth() {
     });
 
     function onAuthButtonClick() {
-        supabaseClient.auth.getUser().then(({ data }) => {
+        authClient.auth.getUser().then(({ data }) => {
             if (data?.user) {
-                supabaseClient.auth.signOut();
+                authClient.auth.signOut();
             } else if (DOM.authModal) { 
                 DOM.authModal.classList.remove('hidden');
                 switchAuthTab('signin');
@@ -603,9 +642,9 @@ function initAuth() {
     });
 
     function closeAuthModalAndMaybeCancelRecovery() {
-        if (authRecoveryMode && supabaseClient) {
+        if (authRecoveryMode && authClient) {
             authRecoveryMode = false;
-            supabaseClient.auth.signOut();
+            authClient.auth.signOut();
             window.history.replaceState(null, '', window.location.pathname || '/');
             switchAuthTab('signin');
         }
@@ -641,12 +680,12 @@ function initAuth() {
             e.preventDefault();
             const email = document.getElementById('auth-email')?.value?.trim();
             const password = document.getElementById('auth-password')?.value;
-            if (!email || !password || !supabaseClient) return;
+            if (!email || !password || !authClient) return;
             const signinAfterReset = document.getElementById('auth-signin-success-after-reset');
             if (signinAfterReset) signinAfterReset.classList.add('hidden');
             showAuthError(DOM.authError);
             try {
-                const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+                const { data, error } = await authClient.auth.signInWithPassword({ email, password });
                 if (error) throw error;
                 if (DOM.authModal) DOM.authModal.classList.add('hidden');
             } catch (err) {
@@ -661,11 +700,11 @@ function initAuth() {
             e.preventDefault();
             const email = document.getElementById('auth-signup-email')?.value?.trim();
             const password = document.getElementById('auth-signup-password')?.value;
-            if (!email || !password || !supabaseClient) return;
+            if (!email || !password || !authClient) return;
             showAuthError(DOM.authSignupError);
             if (DOM.authSignupSuccess) DOM.authSignupSuccess.classList.add('hidden');
             try {
-                const { data, error } = await supabaseClient.auth.signUp({ email, password });
+                const { data, error } = await authClient.auth.signUp({ email, password });
                 if (error) throw error;
                 if (DOM.authSignupSuccess) {
                     DOM.authSignupSuccess.textContent = 'Check your email to confirm your account.';
@@ -682,13 +721,12 @@ function initAuth() {
         DOM.authResetForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const email = document.getElementById('auth-reset-email')?.value?.trim();
-            if (!email || !supabaseClient) return;
+            if (!email || !authClient) return;
             showAuthError(DOM.authResetError);
             if (DOM.authResetSuccess) DOM.authResetSuccess.classList.add('hidden');
             try {
                 const redirectTo = window.location.origin + (window.location.pathname || '/');
-                const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo });
-                if (error) throw error;
+                await requestNeonPasswordReset(email, redirectTo);
                 if (DOM.authResetSuccess) {
                     DOM.authResetSuccess.textContent = 'Check your email for the reset link.';
                     DOM.authResetSuccess.classList.remove('hidden');
@@ -705,7 +743,7 @@ function initAuth() {
             e.preventDefault();
             const password = document.getElementById('auth-reset-new-password')?.value;
             const confirm = document.getElementById('auth-reset-new-confirm')?.value;
-            if (!password || !confirm || !supabaseClient) return;
+            if (!password || !confirm || !authClient) return;
             if (password !== confirm) {
                 showAuthError(DOM.authResetNewError, 'Passwords do not match');
                 return;
@@ -717,9 +755,8 @@ function initAuth() {
             showAuthError(DOM.authResetNewError);
             if (DOM.authResetNewSuccess) DOM.authResetNewSuccess.classList.add('hidden');
             try {
-                const { error } = await supabaseClient.auth.updateUser({ password });
-                if (error) throw error;
-                await supabaseClient.auth.signOut();
+                await completeNeonPasswordReset(password);
+                try { await authClient.auth.signOut(); } catch (_) { /* ignore */ }
                 authRecoveryMode = false;
                 if (DOM.authResetNewSuccess) {
                     DOM.authResetNewSuccess.textContent = 'Password saved.';
@@ -744,7 +781,7 @@ function initAuth() {
 
 }
 
-// --- Cloud sync (Supabase task_state) ---
+// --- Cloud sync (Neon task_state) ---
 let syncDebounceTimer = null;
 let currentUserId = null;
 let onSignedInPromise = null;
@@ -841,10 +878,10 @@ function mergeCloudWithLocal(cloud, local) {
 }
 
 async function pullFromCloud() {
-    if (!supabaseClient) return null;
-    const { data: { user } } = await supabaseClient.auth.getUser();
+    if (!authClient) return null;
+    const { data: { user } } = await authClient.auth.getUser();
     if (!user) return null;
-    const { data, error } = await supabaseClient.from('task_state').select('*').eq('user_id', user.id).single();
+    const { data, error } = await authClient.from('task_state').select('*').eq('user_id', user.id).single();
     if (error && error.code !== 'PGRST116') {
         console.warn('Cloud pull failed:', error.message);
         return null;
@@ -853,8 +890,8 @@ async function pullFromCloud() {
 }
 
 async function pushToCloud() {
-    if (!supabaseClient) return;
-    const { data: { user } } = await supabaseClient.auth.getUser();
+    if (!authClient) return;
+    const { data: { user } } = await authClient.auth.getUser();
     if (!user) return;
     const payload = {
         user_id: user.id,
@@ -864,12 +901,12 @@ async function pushToCloud() {
         stats: state.stats,
         updated_at: new Date().toISOString()
     };
-    const { error } = await supabaseClient.from('task_state').upsert(payload, { onConflict: 'user_id' });
+    const { error } = await authClient.from('task_state').upsert(payload, { onConflict: 'user_id' });
     if (error) console.warn('Cloud push failed:', error.message);
 }
 
 function scheduleSyncToCloud() {
-    if (!supabaseClient) return;
+    if (!authClient) return;
     clearTimeout(syncDebounceTimer);
     syncDebounceTimer = setTimeout(() => {
         pushToCloud();
@@ -899,7 +936,7 @@ async function onSignedIn() {
     if (onSignedInPromise) return onSignedInPromise;
     onSignedInPromise = (async () => {
         try {
-            const { data: { user } } = await supabaseClient.auth.getUser();
+            const { data: { user } } = await authClient.auth.getUser();
             if (!user) return;
             currentUserId = user.id;
 
@@ -966,11 +1003,11 @@ function onSignedOut() {
 }
 
 async function syncFromCloudOnTabFocus() {
-    if (!supabaseClient) return;
+    if (!authClient) return;
     if (tabFocusCloudSyncPromise) return tabFocusCloudSyncPromise;
     tabFocusCloudSyncPromise = (async () => {
         try {
-            const { data: { user } } = await supabaseClient.auth.getUser();
+            const { data: { user } } = await authClient.auth.getUser();
             if (!user) return;
             const cloud = await pullFromCloud();
             if (!cloud) return;
@@ -1115,13 +1152,13 @@ function preloadAudioFiles() {
     });
 }
 
-function initializeApp() {
+async function initializeApp() {
     console.log('Initializing app...');
     
     try {
         localStorage.setItem('test', 'test');
         localStorage.removeItem('test');
-        initSupabase();
+        await initAuthClient();
         currentUserId = null;
         loadFromLocalStorage(null);
     } catch (error) {
@@ -2251,7 +2288,7 @@ function saveToLocalStorage() {
             stats: state.stats
         };
         localStorage.setItem(getStorageKey(currentUserId), JSON.stringify(dataToSave));
-        if (supabaseClient && currentUserId) scheduleSyncToCloud();
+        if (authClient && currentUserId) scheduleSyncToCloud();
     } catch (error) {
         console.warn('Could not save data to localStorage:', error);
     }

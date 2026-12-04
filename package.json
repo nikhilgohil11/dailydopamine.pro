@@ -2,10 +2,15 @@
 	"name": "dailydopamine",
 	"private": true,
 	"scripts": {
-		"dev": "wrangler dev",
-		"deploy": "wrangler deploy"
+		"build:auth": "esbuild auth-client-src.mjs --bundle --minify --format=iife --outfile=auth-client.js --platform=browser --target=es2020",
+		"dev": "npm run build:auth && wrangler dev",
+		"deploy": "npm run build:auth && wrangler deploy"
 	},
 	"devDependencies": {
+		"esbuild": "^0.28.2",
 		"wrangler": "^4"
+	},
+	"dependencies": {
+		"@neon/neon-js": "^0.10.2"
 	}
 }

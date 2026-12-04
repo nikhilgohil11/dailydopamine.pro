@@ -10,7 +10,7 @@ FocusFlow is a browser-based task management application designed specifically f
 - **Task Completion**: Celebration animations upon task completion
 - **Statistics**: View your productivity stats and task history
 - **Local Storage**: All data is stored locally in your browser
-- **Sign In / Sync**: Optional account to sync tasks across devices (Supabase)
+- **Sign In / Sync**: Optional account to sync tasks across devices (Neon Auth + Data API)
 - **Responsive Design**: Works on desktop and mobile devices
 
 ## How to Use
@@ -31,11 +31,11 @@ Hosted on Cloudflare Workers: https://dailydopamine.nikhilgohil11.workers.dev
 
 1. Clone or download this repository
 2. `npm install`
-3. `npm run dev` — preview with Wrangler
-4. (Optional) Copy `config.sample.js` to `config.js` and add your Supabase URL and anon key for auth and cloud sync
-5. Run `supabase-schema.sql` in your Supabase project to create the `task_state` and `tasks` tables (each task is stored as its own row in `tasks`)
-6. For password reset: add your app URL (e.g. `http://localhost:8787` or `https://yoursite.com`) to Supabase Dashboard → Authentication → URL Configuration → Redirect URLs
-7. Or open `index.html` directly in a browser
+3. Copy `config.sample.js` to `config.js` and set `NEON_AUTH_BASE_URL` + `NEON_DATA_API_URL` from Neon (`neonctl env pull` / Console)
+4. Apply [`neon-schema.sql`](neon-schema.sql) in the Neon SQL Editor (creates `task_state` with RLS)
+5. Add trusted Auth domains in Neon (`http://localhost:8787`, production origin)
+6. `npm run dev` — builds the Neon client bundle and previews with Wrangler
+7. Or open `index.html` directly in a browser (still needs `config.js` + `auth-client.js`)
 
 ### Deploy
 
@@ -63,7 +63,7 @@ The application includes various ambient audio tracks:
 - Built with HTML5, CSS3, and JavaScript
 - [Audio & Media (Local Music, YouTube) – Technical Overview](docs/AUDIO-AND-MEDIA.md)
 - Uses LocalStorage API for data persistence
-- Optional Supabase for auth and cloud sync (tasks, stats)
+- Optional Neon Managed Auth + Data API for cloud sync (`task_state`)
 - HTML5 Audio API for sound management
 - Deployed as Cloudflare Workers static assets (Wrangler)
 

@@ -1,5 +1,5 @@
-// The anon key is safe to expose in the browser – it is a public key.
+// Neon Auth + Data API (public browser config).
+// Claim this project within 72h: neonctl claim accept wild-silence-60201796
 
-window.SUPABASE_URL = "https://drxqeuspjzhuofkxtosf.supabase.co";
-window.SUPABASE_ANON_KEY = "sb_publishable_LvyfIfwnLtlsCMbFGuQ-cQ_0e9s0q1h";
-
+window.NEON_AUTH_BASE_URL = 'https://ep-bold-star-bikva5aj.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth';
+window.NEON_DATA_API_URL = 'https://ep-bold-star-bikva5aj.apirest.c-5.ap-southeast-1.aws.neon.tech/neondb/rest/v1';

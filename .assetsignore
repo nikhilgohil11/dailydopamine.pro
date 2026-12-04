@@ -1,6 +1,12 @@
 .git
 .gitignore
 .github
+.neon
+.cursor
+.agent
+.env
+.env.local
+.env.*.local
 node_modules
 .wrangler
 *.bak
@@ -9,5 +15,9 @@ node_modules
 wrangler.jsonc
 package.json
 package-lock.json
+auth-client-src.mjs
+neon-schema.sql
 README.md
 LICENSE
+AGENTS.md
+config.sample.js
